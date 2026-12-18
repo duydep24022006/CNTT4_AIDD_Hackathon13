@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.deskhub.controller.BookingController;
+import com.deskhub.controller.ReportController;
 import com.deskhub.exception.GlobalExceptionHandler;
 import com.deskhub.model.Booking;
 import com.deskhub.model.BookingStatus;
@@ -81,19 +82,39 @@ class BookingFeatureTests {
     seedBooking(10L, z2, "Ngo Bao Chau", "2026-12-14", "2026-12-20", 700_000, 200_000, BookingStatus.ACTIVE);
     seedBooking(11L, z4, "Ly Hoang Yen", "2026-12-16", "2026-12-19", 720_000, 500_000, BookingStatus.RESERVED);
     seedBooking(12L, z4, "Ly Hoang Yen", "2026-12-20", "2026-12-31", 2_160_000, 500_000, BookingStatus.CANCELLED);
+    Booking b13 = seedBooking(13L, z3, "Mai Phuong Thao", "2026-11-02", "2026-11-06", 750_000, 400_000, BookingStatus.COMPLETED);
+    b13.setRefundAmount(400_000);
+    b13.setCheckoutDate(LocalDate.parse("2026-11-06"));
+    Booking b14 = seedBooking(14L, z5, "Cao Minh Tri", "2026-11-10", "2026-11-14", 1_500_000, 800_000, BookingStatus.COMPLETED);
+    b14.setOverstayFee(600_000);
+    b14.setRefundAmount(200_000);
+    b14.setCheckoutDate(LocalDate.parse("2026-11-16"));
+    Booking b15 = seedBooking(15L, z1, "Phan Ngoc Han", "2026-11-20", "2026-11-26", 480_000, 300_000, BookingStatus.COMPLETED);
+    b15.setExtensionCount(1);
+    b15.setExtensionFee(360_000);
+    b15.setCardFee(200_000);
+    b15.setRefundAmount(100_000);
+    b15.setCheckoutDate(LocalDate.parse("2026-11-26"));
+    Booking b17 = seedBooking(17L, z6, "Kieu Anh Tuan", "2026-12-02", "2026-12-06", 1_250_000, 600_000, BookingStatus.COMPLETED);
+    b17.setOverstayFee(750_000);
+    b17.setExtraCharge(150_000);
+    b17.setCheckoutDate(LocalDate.parse("2026-12-10"));
     seedBooking(21L, z1, "Tran Quoc Bao", "2026-12-09", "2026-12-13", 600_000, 300_000, BookingStatus.RESERVED);
-    seedBooking(22L, z2, "Bui Thanh Mai", "2026-11-16", "2026-11-18", 300_000, 200_000, BookingStatus.COMPLETED);
+    Booking b22 = seedBooking(22L, z2, "Bui Thanh Mai", "2026-11-16", "2026-11-18", 300_000, 200_000, BookingStatus.COMPLETED);
+    b22.setRefundAmount(200_000);
+    b22.setCheckoutDate(LocalDate.parse("2026-11-18"));
 
     zoneRepository = createZoneRepo();
     bookingRepository = createBookingRepo();
     extensionLogRepository = createExtensionLogRepo();
     bookingService = new BookingService(bookingRepository, zoneRepository, extensionLogRepository, TODAY);
     BookingController bookingController = new BookingController(bookingService);
+    ReportController reportController = new ReportController(bookingService);
     ObjectMapper objectMapper = JsonMapper.builder()
         .findAndAddModules()
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
         .build();
-    mockMvc = MockMvcBuilders.standaloneSetup(bookingController)
+    mockMvc = MockMvcBuilders.standaloneSetup(bookingController, reportController)
         .setControllerAdvice(new GlobalExceptionHandler())
         .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
         .build();
@@ -362,5 +383,117 @@ class BookingFeatureTests {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.booking.endDate", is("2026-12-17")))
         .andExpect(jsonPath("$.fee", is(300_000)));
+  }
+
+  // --- 4.3 Checkout Deposit Settlement & Monthly Report by Zone Type ---
+
+  @Test
+  void checkoutSettlesOverdue1To3DaysOverdueCapLostCardAndEarlyCheckout() throws Exception {
+    // #5: overdue 1 day (ended 12-14, rate 100k, deposit 200k), cardReturned=true -> overstay=100k, refund=100k, extra=0
+    mockMvc.perform(post("/api/bookings/5/checkout")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"cardReturned\": true}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.booking.status", is("COMPLETED")))
+        .andExpect(jsonPath("$.booking.checkoutDate", is("2026-12-15")))
+        .andExpect(jsonPath("$.booking.overstayFee", is(100_000)))
+        .andExpect(jsonPath("$.booking.cardFee", is(0)))
+        .andExpect(jsonPath("$.booking.refundAmount", is(100_000)))
+        .andExpect(jsonPath("$.booking.extraCharge", is(0)));
+
+    // #6: overdue 5 days -> capped at 3 days (rate 180k -> 540k), cardReturned=false (200k), deposit=500k -> extraCharge=240k
+    mockMvc.perform(post("/api/bookings/6/checkout")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"cardReturned\": false}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.booking.status", is("COMPLETED")))
+        .andExpect(jsonPath("$.booking.overstayFee", is(540_000)))
+        .andExpect(jsonPath("$.booking.cardFee", is(200_000)))
+        .andExpect(jsonPath("$.booking.refundAmount", is(0)))
+        .andExpect(jsonPath("$.booking.extraCharge", is(240_000)));
+
+    // #8: on-time (ends 12-15, deposit 400k), lost card -> overstay=0, cardFee=200k, refund=200k
+    mockMvc.perform(post("/api/bookings/8/checkout")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"cardReturned\": false}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.booking.overstayFee", is(0)))
+        .andExpect(jsonPath("$.booking.cardFee", is(200_000)))
+        .andExpect(jsonPath("$.booking.refundAmount", is(200_000)))
+        .andExpect(jsonPath("$.booking.extraCharge", is(0)));
+
+    // #3: early checkout (ends 12-16, deposit 800k, bookingFee 2_100_000), cardReturned=true -> full deposit refund, bookingFee kept
+    mockMvc.perform(post("/api/bookings/3/checkout")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"cardReturned\": true}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.booking.bookingFee", is(2_100_000)))
+        .andExpect(jsonPath("$.booking.overstayFee", is(0)))
+        .andExpect(jsonPath("$.booking.refundAmount", is(800_000)));
+
+    // Completed booking #5 cannot check in, extend, or check out again -> 409
+    mockMvc.perform(post("/api/bookings/5/checkin")).andExpect(status().isConflict());
+    mockMvc.perform(post("/api/bookings/5/extend")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"extraDays\": 1}"))
+        .andExpect(status().isConflict());
+    mockMvc.perform(post("/api/bookings/5/checkout")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"cardReturned\": true}"))
+        .andExpect(status().isConflict());
+  }
+
+  @Test
+  void checkoutRejectsMissingBookingInvalidCardReturnedAndNonActiveStatus() throws Exception {
+    mockMvc.perform(post("/api/bookings/999/checkout")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"cardReturned\": true}"))
+        .andExpect(status().isNotFound());
+
+    for (String badPayload : List.of("{}", "{\"cardReturned\": null}", "{\"cardReturned\": \"abc\"}", "{\"cardReturned\": \"true\"}", "{\"cardReturned\": 1}")) {
+      mockMvc.perform(post("/api/bookings/5/checkout")
+              .contentType(MediaType.APPLICATION_JSON)
+              .content(badPayload))
+          .andExpect(status().isBadRequest());
+    }
+
+    // #1 is RESERVED (not checked in yet) -> 409
+    mockMvc.perform(post("/api/bookings/1/checkout")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"cardReturned\": true}"))
+        .andExpect(status().isConflict());
+  }
+
+  @Test
+  void monthlyReportAggregatesCompletedBookingsByCheckoutMonthAndValidatesMonthFormat() throws Exception {
+    mockMvc.perform(get("/api/reports/monthly").param("month", "2026-11"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.month", is("2026-11")))
+        .andExpect(jsonPath("$.groups", hasSize(3)))
+        .andExpect(jsonPath("$.groups[0].zoneType", is("OPEN")))
+        .andExpect(jsonPath("$.groups[0].bookingCount", is(2)))
+        .andExpect(jsonPath("$.groups[0].revenue", is(1_340_000)))
+        .andExpect(jsonPath("$.groups[1].zoneType", is("QUIET")))
+        .andExpect(jsonPath("$.groups[1].bookingCount", is(1)))
+        .andExpect(jsonPath("$.groups[1].revenue", is(750_000)))
+        .andExpect(jsonPath("$.groups[2].zoneType", is("PRIVATE")))
+        .andExpect(jsonPath("$.groups[2].bookingCount", is(1)))
+        .andExpect(jsonPath("$.groups[2].revenue", is(2_100_000)))
+        .andExpect(jsonPath("$.totalBookings", is(4)))
+        .andExpect(jsonPath("$.totalRevenue", is(4_190_000)));
+
+    // Month with zero completed bookings still returns all 3 groups with 0
+    mockMvc.perform(get("/api/reports/monthly").param("month", "2026-10"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.groups", hasSize(3)))
+        .andExpect(jsonPath("$.totalBookings", is(0)))
+        .andExpect(jsonPath("$.totalRevenue", is(0)));
+
+    // Missing or invalid month -> 400
+    mockMvc.perform(get("/api/reports/monthly")).andExpect(status().isBadRequest());
+    for (String badMonth : List.of("", "2026-13", "2026-00", "2026-1", "2026/11", "abc")) {
+      mockMvc.perform(get("/api/reports/monthly").param("month", badMonth))
+          .andExpect(status().isBadRequest());
+    }
   }
 }
