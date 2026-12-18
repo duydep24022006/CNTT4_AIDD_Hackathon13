@@ -3,7 +3,7 @@
 - **Mã đề:** 13
 - **Họ và tên:** (điền)
 - **Lớp:** (điền)
-- **Link repository GitHub:** (điền)
+- **Link repository GitHub:** https://github.com/duydep24022006/CNTT4_AIDD_Hackathon001
 - **Hệ điều hành:** Windows
 - **Phiên bản Java, Node.js:** Java 17.0.19 (Temurin), Node.js v24.18.0
 
